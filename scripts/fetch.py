@@ -2,10 +2,11 @@
 
 - 축제·행사: 한국관광공사 국문 관광정보 서비스 (searchFestival2 + detailIntro2)
 - 전시 + 문화행사: 한국문화정보원 한눈에보는문화정보조회서비스 (기간별 목록)
-- 팝업: 구글 시트(웹에 게시한 CSV) – 선택 사항
+- 팝업: Claude API 웹 검색으로 뉴스에서 자동 수집 + 구글 시트(선택)
 
 필요한 환경 변수
   DATA_GO_KR_KEY    공공데이터포털 일반 인증키(Decoding)
+  ANTHROPIC_API_KEY (선택) 팝업 자동 수집용 Claude API 키
   POPUP_SHEET_CSV   (선택) 팝업 구글 시트를 CSV로 게시한 주소
 """
 import csv
@@ -18,11 +19,17 @@ import re
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
 KEY = os.environ.get("DATA_GO_KR_KEY", "").strip()
 SHEET = os.environ.get("POPUP_SHEET_CSV", "").strip()
+AI_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+AI_MODEL = os.environ.get("AI_MODEL", "claude-haiku-5-5").strip()
+AI_SEARCHES = int(os.environ.get("AI_SEARCHES", "5"))  # 한 번 실행할 때 검색 횟수 (1회 약 $0.01)
+AI_WEEKDAYS = {int(x) for x in os.environ.get("AI_WEEKDAYS", "0,3").split(",") if x.strip().isdigit()}  # 0=월 … 6=일
+FORCE_AI = os.environ.get("FORCE_AI", "").lower() == "true"  # Actions에서 직접 실행하면 요일과 상관없이 검색
 KST = dt.timezone(dt.timedelta(hours=9))
 TODAY = dt.datetime.now(KST).date()
 FROM = TODAY - dt.timedelta(days=31)   # 지난달도 조금 보이게
@@ -245,6 +252,100 @@ def fetch_popups():
     return events
 
 
+# ---------------------------------------------------------------- 팝업 AI 수집
+AI_PROMPT = """오늘은 {today}이에요. 한국에서 지금 열려 있거나 앞으로 30일 안에 여는 브랜드 팝업스토어를 웹 검색으로 최대한 많이 찾아주세요.
+뉴스 기사, 보도자료, 백화점·쇼핑몰 공지를 우선으로 보고, 성수·홍대·한남·더현대 서울·롯데월드몰·신세계·스타필드와 부산·대구 같은 지역 팝업도 찾아주세요.
+기간(시작일, 종료일)과 장소가 확인되는 팝업만 넣고, 추측한 값은 넣지 마세요.
+예약 링크는 출처에 실제로 나온 주소(네이버 예약, 캐치테이블, 브랜드 사이트 등)만 넣고, 없으면 빈 문자열로 두세요.
+
+마지막 답변은 아래 형식의 JSON 배열 하나만, ```json 코드 블록 안에 써주세요. 다른 설명은 쓰지 마세요.
+[{{"name":"브랜드명 + 팝업 이름","region":"서울|경기|부산|대구|인천|광주|대전|울산|세종|강원|충북|충남|전북|전남|경북|경남|제주",
+"venue":"장소(건물·층·동네)","start":"YYYY-MM-DD","end":"YYYY-MM-DD",
+"entry":"예약|현장 웨이팅|자유","book":"예약 링크 또는 빈 문자열","link":"출처 기사나 공식 페이지 주소","price":"무료 또는 요금"}}]"""
+
+
+def ai_call(messages):
+    body = json.dumps({
+        "model": AI_MODEL, "max_tokens": 8000, "messages": messages,
+        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": AI_SEARCHES,
+                   "user_location": {"type": "approximate", "city": "Seoul", "country": "KR",
+                                     "timezone": "Asia/Seoul"}}],
+    }).encode()
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, headers={
+        "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        log(f"[팝업 AI] API 오류 {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+    except Exception as e:
+        log(f"[팝업 AI] 요청 실패: {e!r}")
+    return None
+
+
+def fetch_popups_ai():
+    if not AI_KEY:
+        log("[팝업 AI] ANTHROPIC_API_KEY가 없어서 건너뜀")
+        return []
+    if TODAY.weekday() not in AI_WEEKDAYS and not FORCE_AI:
+        log("[팝업 AI] 오늘은 검색하는 요일이 아니라 건너뜀 (월·목만 검색, 비용 절약)")
+        return []
+    messages = [{"role": "user", "content": AI_PROMPT.format(today=TODAY.isoformat())}]
+    text, searches = "", 0
+    for _ in range(4):  # 검색이 길어지면 pause_turn으로 끊겨서 이어서 요청
+        res = ai_call(messages)
+        if not res:
+            return []
+        searches += ((res.get("usage") or {}).get("server_tool_use") or {}).get("web_search_requests", 0)
+        text = "".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text")
+        if res.get("stop_reason") != "pause_turn":
+            break
+        messages = messages[:1] + [{"role": "assistant", "content": res["content"]}]
+    log(f"[팝업 AI] 웹 검색 {searches}회")
+    m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.S) or re.search(r"(\[\s*\{.*\}\s*\])", text, re.S)
+    if not m:
+        log("[팝업 AI] 결과에서 JSON을 찾지 못함: " + text[:200].replace("\n", " "))
+        return []
+    try:
+        rows = json.loads(m.group(1))
+    except ValueError as e:
+        log(f"[팝업 AI] JSON 해석 실패: {e}")
+        return []
+    events = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        name, start, end = clean(r.get("name"), 80), ymd(r.get("start")), ymd(r.get("end"))
+        if not name or not start or not end or end < start or end < TODAY.isoformat():
+            continue
+        entry = str(r.get("entry", ""))
+        entry = "예약" if "예약" in entry else ("현장 웨이팅" if "웨이팅" in entry else "")
+        venue = clean(r.get("venue"), 60)
+        region = clean(r.get("region"), 4)
+        events.append({
+            "id": "a" + re.sub(r"\W", "", name)[:24] + start.replace("-", ""), "cat": "pop", "name": name,
+            "region": region if region in {n for _, n in REGIONS} else region_of(venue),
+            "venue": venue or "장소 정보 없음", "start": start, "end": end,
+            "price": clean(r.get("price"), 30), "entry": entry,
+            "book": first_url(r.get("book")) if entry == "예약" else "", "link": first_url(r.get("link")),
+            "src": "뉴스 자동 수집 (Claude 웹 검색)",
+        })
+    log(f"[팝업 AI] 찾은 팝업 {len(events)}개")
+    return events
+
+
+def previous_ai_popups():
+    """어제까지 찾아둔 팝업 중 아직 안 끝난 것은 유지 (오늘 검색에서 빠져도 사라지지 않게)."""
+    try:
+        with open("events.json", encoding="utf-8") as f:
+            old = json.load(f).get("events", [])
+    except Exception:
+        return []
+    keep = [e for e in old if str(e.get("src", "")).startswith("뉴스 자동 수집") and e.get("end", "") >= TODAY.isoformat()]
+    log(f"[팝업 AI] 이전에 찾아둔 팝업 {len(keep)}개 유지")
+    return keep
+
+
 def main():
     if not KEY:
         sys.exit("DATA_GO_KR_KEY가 비어 있어요. GitHub Secrets에 인증키를 넣었는지 확인해 주세요.")
@@ -252,7 +353,9 @@ def main():
     for name, fn in (("축제", fetch_festivals),
                      ("전시", lambda: fetch_culture("A", "exh", "전시")),
                      ("문화행사", lambda: fetch_culture("B", "fes", "문화행사")),
-                     ("팝업", fetch_popups)):
+                     ("팝업", fetch_popups),
+                     ("팝업 AI", fetch_popups_ai),
+                     ("이전 팝업", previous_ai_popups)):
         try:
             events += fn()
         except Exception as e:  # 한 곳이 실패해도 나머지는 저장
