@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>전국 행사 달력</title>
+<meta name="claude:search" content="전국의 브랜드 팝업, 전시, 축제와 행사를 한 달력에 모아 보는 개인용 행사 캘린더입니다. 카테고리와 지역으로 걸러 보고, 날짜를 누르면 그날 열리는 행사 목록과 예약하기 버튼이 나오며, 직접 본 팝업을 추가할 수 있습니다. 색깔 칩으로 분류된 월간 달력과 목록 보기가 있는 이벤트 캘린더 앱입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday, lively but tidy
+   IDEA a city event board where flyers of four colours are pinned by date
+   PICTURE a calm month grid: only new openings, as small coloured dots
+   COLOUR white ground, soft ink, rose popup, blue exhibit, green festival, tinted not solid
+   TYPE Gothic A1 800 + Noto Sans KR
+   LAYOUT laptop: calendar left, day list right; phone: filters, calendar, list stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1115);--ink:light-dark(#2b2e34,#e3e5e9);--mute:light-dark(#61656d,#9ba0a8);--line:light-dark(#eeeff2,#23262d);--soft:light-dark(#f5f6f8,#171a20);--pop:#e5638e;--exh:#4d7fe3;--show:#e89a2c;--fes:#34a86c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Gothic A1","Noto Sans KR",sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--exh);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line);padding:22px 0 16px}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
+h1{font-size:clamp(28px,4vw,40px);font-weight:800}
+.note{font-size:13px;color:var(--mute);margin-top:6px}
+.addbtn{background:var(--ink);color:var(--bg);border:0;border-radius:999px;padding:0 20px;height:44px;font-weight:700}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;align-items:center}
+.chip{height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);display:inline-flex;align-items:center;gap:8px;font-weight:500;font-size:15px}
+.chip i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.chip[aria-pressed=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,var(--bg))}
+.chip[aria-pressed=false]{opacity:.5}
+.ctl{height:40px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px}
+#q{flex:1 1 180px}
+</style>
+<header>
+ <div class="wrap">
+  <div class="top">
+   <div>
+    <h1>전국 행사 달력</h1>
+    <div class="note">팝업 · 전시 · 축제와 행사를 한곳에서. <span id="upd">불러오는 중…</span></div>
+   </div>
+   <button class="addbtn" id="openAdd" type="button">+ 팝업 직접 추가</button>
+  </div>
+  <div class="bar" id="chips"></div>
+  <div class="bar">
+   <select class="ctl" id="region" aria-label="지역"></select>
+   <input class="ctl" id="q" type="search" placeholder="행사명, 장소 검색" aria-label="검색">
+   <select class="ctl" id="view" aria-label="보기 방식"><option value="cal">달력 보기</option><option value="list">목록 보기</option></select>
+  </div>
+ </div>
+</header>
+
+<style>
+main{padding:20px 0 48px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:28px;align-items:start}
+.mhead{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.mhead h2{font-size:28px;font-weight:800;margin-right:auto}
+.nav{width:44px;height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:18px}
+.today{height:44px;padding:0 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-weight:500}
+.dow,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.dow div{font-size:13px;color:var(--mute);padding:4px 6px;font-weight:500}
+.dow div:first-child{color:var(--pop)}
+.days{border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.day{border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:76px;padding:6px;background:var(--bg);text-align:left;border-top:0;border-left:0;display:flex;flex-direction:column;gap:4px;position:relative}
+.day.out{background:var(--soft);color:var(--mute)}
+.day .n{font-size:14px;font-weight:700;width:26px;height:26px;display:grid;place-items:center;border-radius:50%}
+.day.is-today .n{background:var(--ink);color:var(--bg)}
+.day.sel{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--ink) 35%,var(--bg));background:var(--soft)}
+.day.sun .n{color:var(--pop)}.day.is-today.sun .n{color:var(--bg)}
+.dots{margin-top:auto;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.dots i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.dots small{font-size:11px;color:var(--mute);line-height:1}
+@media(max-width:860px){.grid2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.day{min-height:62px;padding:4px;gap:3px}.dots{gap:3px}.dots i{width:6px;height:6px}.day .n{font-size:13px;width:22px;height:22px}.mhead h2{font-size:22px}}
+</style>
+<main class="wrap">
+ <div class="grid2" id="calWrap">
+  <section aria-label="월간 달력">
+   <div class="mhead">
+    <h2 id="mtitle"></h2>
+    <button class="today" id="goToday" type="button">오늘</button>
+    <button class="nav" id="prev" type="button" aria-label="이전 달">‹</button>
+    <button class="nav" id="next" type="button" aria-label="다음 달">›</button>
+   </div>
+   <div class="note" style="margin:-4px 0 10px">점은 그날 새로 오픈하는 행사예요. 날짜를 누르면 진행 중인 행사까지 모두 보여요.</div>
+   <div class="dow"><div>일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div></div>
+   <div class="days" id="days"></div>
+  </section>
+
+<style>
+.panel h3{font-size:22px;font-weight:800}
+.psub{font-size:14px;color:var(--mute);margin:4px 0 14px}
+.ev{display:grid;grid-template-columns:6px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line);align-items:start;cursor:pointer}
+.book{color:inherit;text-decoration:none;white-space:nowrap}
+.book:hover{text-decoration:underline}
+.ev .st{border-radius:3px;background:var(--c);align-self:stretch}
+.ev h4{margin:0;font-size:16px;font-weight:700;line-height:1.35}
+.meta{font-size:14px;color:var(--mute);margin-top:2px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tag{font-size:12px;font-weight:500;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 80%,var(--ink));white-space:nowrap}
+.tag.warn{--c:#d9776f}.tag.new{--c:#7b97dc}.tag.mine{--c:#9a88d8}
+.empty{padding:28px 0;color:var(--mute);border-top:1px solid var(--line)}
+.list-month{font-size:20px;font-weight:800;margin:26px 0 4px}
+</style>
+  <aside class="panel" aria-live="polite">
+   <h3 id="ptitle"></h3>
+   <div class="psub" id="psub"></div>
+   <div id="plist"></div>
+  </aside>
+ </div>
+ <section id="listWrap" hidden aria-label="목록 보기"></section>
+</main>
+
+<style>
+dialog{border:0;border-radius:18px;padding:0;max-width:min(520px,calc(100vw - 32px));width:100%;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+dialog::backdrop{background:rgba(10,12,16,.45)}
+.dh{padding:22px 22px 0;display:flex;gap:12px;align-items:flex-start}
+.dh h3{font-size:24px;font-weight:800;flex:1}
+.x{width:44px;height:44px;border-radius:12px;border:0;background:var(--soft);font-size:20px;flex:none}
+.db{padding:14px 22px 22px}
+.row{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.row dt{color:var(--mute)}.row dd{margin:0}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.btn{height:44px;padding:0 18px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-weight:700;display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.del{color:#e5484d}
+form .f{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+form label{font-size:14px;font-weight:500}
+form input,form select,form textarea{height:44px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);font-size:16px}
+form textarea{height:72px;padding:10px 12px;resize:vertical}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.err{color:#e5484d;font-size:14px;min-height:1.2em}
+</style>
+<dialog id="detail"><div class="dh"><h3 id="dTitle"></h3><button class="x" type="button" data-close aria-label="닫기">×</button></div><div class="db" id="dBody"></div></dialog>
+<dialog id="addDlg">
+ <div class="dh"><h3>팝업 직접 추가</h3><button class="x" type="button" data-close aria-label="닫기">×</button></div>
+ <form class="db" id="addForm">
+  <div class="f"><label for="fName">이름 *</label><input id="fName" required placeholder="예) ○○ 브랜드 겨울 팝업"></div>
+  <div class="two">
+   <div class="f"><label for="fCat">분류</label><select id="fCat"></select></div>
+   <div class="f"><label for="fRegion">지역</label><select id="fRegion"></select></div>
+  </div>
+  <div class="f"><label for="fVenue">장소 *</label><input id="fVenue" required placeholder="예) 성수동 연무장길"></div>
+  <div class="two">
+   <div class="f"><label for="fStart">시작일 *</label><input id="fStart" type="date" required></div>
+   <div class="f"><label for="fEnd">종료일 *</label><input id="fEnd" type="date" required></div>
+  </div>
+  <div class="two">
+   <div class="f"><label for="fEntry">입장 방식</label><select id="fEntry"><option value="">자유 입장</option><option>현장 웨이팅</option><option value="예약">예약 필요</option></select></div>
+   <div class="f"><label for="fBook">예약 링크</label><input id="fBook" type="url" placeholder="https://"></div>
+  </div>
+  <div class="f"><label for="fLink">공식 링크</label><input id="fLink" type="url" placeholder="https://"></div>
+  <div class="f"><label for="fMemo">메모</label><textarea id="fMemo" placeholder="예약 필요, 굿즈 소진 빠름 등"></textarea></div>
+  <div class="err" id="fErr"></div>
+  <div class="acts"><button class="btn pri" type="submit">저장</button><button class="btn" type="button" data-close>취소</button></div>
+  <div class="note">직접 추가한 행사는 이 브라우저에만 저장돼요.</div>
+ </form>
+</dialog>
+
+<script>
+{
+const CATS={pop:{n:"팝업",c:"var(--pop)",src:"뉴스 RSS · 직접 추가"},exh:{n:"전시",c:"var(--exh)",src:"한국문화정보원 API"},fes:{n:"축제·행사",c:"var(--fes)",src:"한국관광공사 TourAPI"}};
+const REGIONS=["서울","경기","인천","부산","대구","광주","대전","울산","세종","강원","충북","충남","전북","전남","경북","경남","제주"];
+let DATA=[],UPDATED="",LOAD="loading";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pd=s=>{const[a,b,c]=s.split("-").map(Number);return new Date(a,b-1,c)};
+const ymd=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const md=s=>{const d=pd(s);return (d.getMonth()+1)+"."+d.getDate()};
+const DOW="일월화수목금토";
+const dayDiff=(a,b)=>Math.round((pd(b)-pd(a))/864e5);
+
+const store={get(k,f){try{const v=localStorage.getItem(k);return v?JSON.parse(v):f}catch(e){return f}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let mine=store.get("evcal.mine",[]);
+const saved=store.get("evcal.filters",{});
+const todayS=ymd(new Date());
+const st={cats:saved.cats||Object.keys(CATS),region:saved.region||"all",q:"",view:saved.view||"cal",y:new Date().getFullYear(),m:new Date().getMonth(),sel:todayS};
+const all=()=>DATA.concat(mine);
+const save=()=>store.set("evcal.filters",{cats:st.cats,region:st.region,view:st.view});
+
+function visible(){
+ const q=st.q.trim().toLowerCase();
+ return all().filter(e=>st.cats.includes(e.cat)&&(st.region==="all"||e.region===st.region)&&(!q||(e.name+" "+e.venue).toLowerCase().includes(q)));
+}
+const onDay=(e,s)=>e.start<=s&&s<=e.end;
+
+const safeUrl=u=>/^https?:\/\//.test(u||"")?u:"";
+const bookBtn=e=>{const u=safeUrl(e.book);return u?'<a class="book" href="'+esc(u)+'" target="_blank" rel="noopener">[예약하기]</a>':""};
+const entryTxt=e=>e.entry==="현장 웨이팅"?" · 현장 웨이팅":"";
+function tagsFor(e,ref){
+ const t=[];
+ const left=dayDiff(ref,e.end);
+ if(e.start===ref)t.push('<span class="tag new">오늘 시작</span>');
+ else if(e.start>ref){const d=dayDiff(ref,e.start);t.push('<span class="tag new">D-'+d+' 오픈</span>')}
+ if(left>=0&&left<=3&&e.start<=ref)t.push('<span class="tag warn">'+(left===0?"오늘 종료":left+"일 후 종료")+'</span>');
+ if(e.mine)t.push('<span class="tag mine">직접 추가</span>');
+ return t.join("");
+}
+function evRow(e,ref){
+ const c=CATS[e.cat];
+ return '<div class="ev" role="button" tabindex="0" data-id="'+esc(e.id)+'" style="--c:'+c.c+'"><span class="st"></span><span><h4>'+esc(e.name)+'</h4><div class="meta">'+esc(c.n)+' · '+esc(e.region)+' '+esc(e.venue)+'</div><div class="meta">'+md(e.start)+' – '+md(e.end)+(e.price?' · '+esc(e.price):'')+esc(entryTxt(e))+(bookBtn(e)?' · '+bookBtn(e):'')+'</div><span class="tags">'+tagsFor(e,ref)+'</span></span></div>';
+}
+
+function renderChips(){
+ $("#chips").innerHTML=Object.entries(CATS).map(([k,c])=>'<button class="chip" type="button" data-cat="'+k+'" aria-pressed="'+st.cats.includes(k)+'" style="--c:'+c.c+'"><i></i>'+c.n+'</button>').join("");
+}
+
+function renderCal(){
+ const ev=visible();
+ $("#mtitle").textContent=st.y+"년 "+(st.m+1)+"월";
+ const first=new Date(st.y,st.m,1);
+ const start=new Date(st.y,st.m,1-first.getDay());
+ const weeks=Math.ceil((first.getDay()+new Date(st.y,st.m+1,0).getDate())/7);
+ let h="";
+ for(let i=0;i<weeks*7;i++){
+  const d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i);
+  const s=ymd(d);
+  const here=ev.filter(e=>onDay(e,s));
+  const keys=Object.keys(CATS);
+  const op=here.filter(e=>e.start===s).sort((x,y)=>keys.indexOf(x.cat)-keys.indexOf(y.cat));
+  const dots=op.slice(0,4).map(e=>'<i style="--c:'+CATS[e.cat].c+'"></i>').join("")+(op.length>4?'<small>+'+(op.length-4)+'</small>':'');
+  const cls=["day",d.getMonth()!==st.m?"out":"",s===todayS?"is-today":"",s===st.sel?"sel":"",d.getDay()===0?"sun":""].join(" ");
+  h+='<button type="button" class="'+cls+'" data-day="'+s+'" aria-label="'+(d.getMonth()+1)+'월 '+d.getDate()+'일, 새로 오픈 '+op.length+'개, 진행 중 '+here.length+'개"><span class="n">'+d.getDate()+'</span>'+(dots?'<span class="dots" aria-hidden="true">'+dots+'</span>':'')+'</button>';
+ }
+ $("#days").innerHTML=h;
+ renderPanel(ev);
+}
+
+function renderPanel(ev){
+ const s=st.sel,d=pd(s);
+ const list=ev.filter(e=>onDay(e,s)).sort((a,b)=>Object.keys(CATS).indexOf(a.cat)-Object.keys(CATS).indexOf(b.cat)||a.end.localeCompare(b.end));
+ $("#ptitle").textContent=(d.getMonth()+1)+"월 "+d.getDate()+"일 ("+DOW[d.getDay()]+")"+(s===todayS?" 오늘":"");
+ const cnt=Object.keys(CATS).map(k=>{const n=list.filter(e=>e.cat===k).length;return n?CATS[k].n+" "+n:""}).filter(Boolean).join(" · ");
+ $("#psub").textContent=list.length?"열리는 행사 "+list.length+"개 · "+cnt:"";
+ $("#plist").innerHTML=list.length?list.map(e=>evRow(e,s)).join(""):'<div class="empty">'+(LOAD==="loading"?"행사를 불러오는 중이에요.":LOAD==="error"?"행사 데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.":"이 날 열리는 행사가 없어요. 필터를 바꿔 보세요.")+'</div>';
+}
+
+function renderList(){
+ const ev=visible().filter(e=>e.end>=todayS).sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
+ const ongoing=ev.filter(e=>e.start<=todayS);
+ const up=ev.filter(e=>e.start>todayS);
+ let h='<h3 class="list-month">지금 열리는 중 · '+ongoing.length+'</h3>'+(ongoing.length?ongoing.sort((a,b)=>a.end.localeCompare(b.end)).map(e=>evRow(e,todayS)).join(""):'<div class="empty">조건에 맞는 행사가 없어요.</div>');
+ let cur="";
+ up.forEach(e=>{const d=pd(e.start),k=d.getFullYear()+"년 "+(d.getMonth()+1)+"월 오픈 예정";if(k!==cur){cur=k;h+='<h3 class="list-month">'+k+'</h3>'}h+=evRow(e,todayS)});
+ $("#listWrap").innerHTML=h;
+}
+
+function render(){
+ $("#calWrap").hidden=st.view!=="cal";$("#listWrap").hidden=st.view!=="list";
+ $("#view").value=st.view;
+ renderChips();
+ st.view==="cal"?renderCal():renderList();
+}
+
+function openDetail(id){
+ const e=all().find(x=>x.id===id);if(!e)return;
+ const c=CATS[e.cat];
+ $("#dTitle").textContent=e.name;
+ const rows=[["분류",'<span class="tag" style="--c:'+c.c+'">'+esc(c.n)+'</span>'],["기간",esc(e.start.replaceAll("-","."))+" – "+esc(e.end.replaceAll("-","."))+" ("+(dayDiff(e.start,e.end)+1)+"일)"],["장소",esc(e.region)+" "+esc(e.venue)],["요금",esc(e.price||"정보 없음")],["입장",esc(e.entry==="예약"?"예약 필요":e.entry||"자유 입장")],["메모",esc(e.memo||"")],["데이터",esc(e.mine?"직접 추가":e.src||c.src)]].filter(r=>r[1]);
+ let h='<dl style="margin:0">'+rows.map(r=>'<div class="row"><dt>'+r[0]+'</dt><dd>'+r[1]+'</dd></div>').join("")+'</dl><div class="tags" style="margin-top:10px">'+tagsFor(e,todayS)+'</div><div class="acts">';
+ if(safeUrl(e.book))h+='<a class="btn pri" href="'+esc(e.book)+'" target="_blank" rel="noopener">예약하기</a>';
+ if(safeUrl(e.link))h+='<a class="btn" href="'+esc(e.link)+'" target="_blank" rel="noopener">공식 페이지</a>';
+ h+='<a class="btn" href="https://map.naver.com/p/search/'+encodeURIComponent(e.venue)+'" target="_blank" rel="noopener">지도에서 보기</a>';
+ if(e.mine)h+='<button class="btn del" type="button" data-del="'+esc(e.id)+'">삭제</button>';
+ $("#dBody").innerHTML=h+'</div>';
+ $("#detail").showModal();
+}
+
+$("#region").innerHTML='<option value="all">전국</option>'+REGIONS.map(r=>'<option>'+r+'</option>').join("");
+$("#region").value=st.region;
+$("#fRegion").innerHTML=REGIONS.map(r=>'<option>'+r+'</option>').join("");
+$("#fCat").innerHTML=Object.entries(CATS).map(([k,c])=>'<option value="'+k+'">'+c.n+'</option>').join("");
+
+$("#chips").addEventListener("click",ev=>{const b=ev.target.closest("[data-cat]");if(!b)return;const k=b.dataset.cat;st.cats=st.cats.includes(k)?st.cats.filter(x=>x!==k):st.cats.concat(k);if(!st.cats.length)st.cats=[k];save();render()});
+$("#region").addEventListener("change",e=>{st.region=e.target.value;save();render()});
+$("#q").addEventListener("input",e=>{st.q=e.target.value;render()});
+$("#view").addEventListener("change",e=>{st.view=e.target.value;save();render()});
+$("#prev").addEventListener("click",()=>{st.m--;if(st.m<0){st.m=11;st.y--}render()});
+$("#next").addEventListener("click",()=>{st.m++;if(st.m>11){st.m=0;st.y++}render()});
+$("#goToday").addEventListener("click",()=>{const n=new Date();st.y=n.getFullYear();st.m=n.getMonth();st.sel=todayS;render()});
+$("#days").addEventListener("click",e=>{const b=e.target.closest("[data-day]");if(!b)return;st.sel=b.dataset.day;const d=pd(st.sel);if(d.getMonth()!==st.m){st.y=d.getFullYear();st.m=d.getMonth()}render();if(innerWidth<=860)$("#ptitle").scrollIntoView({behavior:"smooth",block:"start"})});
+document.addEventListener("click",e=>{
+ if(e.target.closest(".book"))return;
+ const r=e.target.closest(".ev");if(r){openDetail(r.dataset.id);return}
+ const c=e.target.closest("[data-close]");if(c){c.closest("dialog").close();return}
+ const d=e.target.closest("[data-del]");if(d){mine=mine.filter(x=>x.id!==d.dataset.del);store.set("evcal.mine",mine);$("#detail").close();render()}
+});
+document.querySelectorAll("dialog").forEach(dl=>dl.addEventListener("click",e=>{if(e.target===dl)dl.close()}));
+$("#openAdd").addEventListener("click",()=>{$("#addForm").reset();$("#fErr").textContent="";$("#fStart").value=st.sel;$("#fEnd").value=st.sel;$("#addDlg").showModal();$("#fName").focus()});
+$("#addForm").addEventListener("submit",e=>{
+ e.preventDefault();
+ const v={name:$("#fName").value.trim(),venue:$("#fVenue").value.trim(),start:$("#fStart").value,end:$("#fEnd").value};
+ if(!v.name||!v.venue||!v.start||!v.end){$("#fErr").textContent="이름, 장소, 기간을 모두 입력해 주세요.";return}
+ if(v.end<v.start){$("#fErr").textContent="종료일이 시작일보다 빨라요.";return}
+ const item={id:"m"+Date.now(),mine:true,cat:$("#fCat").value,region:$("#fRegion").value,price:"",entry:$("#fEntry").value,book:$("#fBook").value.trim(),link:$("#fLink").value.trim(),memo:$("#fMemo").value.trim(),...v};
+ mine.push(item);store.set("evcal.mine",mine);
+ if(!st.cats.includes(item.cat))st.cats.push(item.cat);
+ st.sel=item.start;const d=pd(item.start);st.y=d.getFullYear();st.m=d.getMonth();
+ $("#addDlg").close();render();
+});
+fetch("events.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{
+ DATA=(Array.isArray(j.events)?j.events:[]).filter(e=>e&&e.name&&/^\d{4}-\d{2}-\d{2}$/.test(e.start)&&/^\d{4}-\d{2}-\d{2}$/.test(e.end)&&CATS[e.cat]);
+ UPDATED=String(j.updated||"");LOAD="ok";
+ $("#upd").textContent="행사 "+DATA.length+"개"+(UPDATED?" · 마지막 업데이트 "+UPDATED:"");render();
+}).catch(()=>{LOAD="error";$("#upd").textContent="데이터를 불러오지 못했어요.";render()});
+document.addEventListener("keydown",e=>{const r=e.target.closest&&e.target.closest(".ev");if(r&&e.target===r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openDetail(r.dataset.id)}});
+render();
+}
+</script>
+</body>
+</html>
