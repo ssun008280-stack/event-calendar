@@ -264,26 +264,110 @@ AI_PROMPT = """오늘은 {today}이에요. 한국에서 지금 열려 있거나 
 "entry":"예약|현장 웨이팅|자유","book":"예약 링크 또는 빈 문자열","link":"출처 기사나 공식 페이지 주소","price":"무료 또는 요금"}}]"""
 
 
-def ai_call(messages, tool_choice=None):
-    payload = {
-        "model": AI_MODEL, "max_tokens": 8000, "messages": messages,
-        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": AI_SEARCHES,
-                   "user_location": {"type": "approximate", "city": "Seoul", "country": "KR",
-                                     "timezone": "Asia/Seoul"}}],
-    }
+def ai_post(payload):
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(payload).encode(), headers={
+        "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01"})
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return json.loads(r.read().decode("utf-8")), ""
+        except urllib.error.HTTPError as e:
+            err = e.read().decode("utf-8", "replace")[:400]
+            if e.code in (429, 500, 502, 503, 529) and i < 2:  # 잠깐 바쁜 경우는 쉬었다가 다시
+                log(f"[팝업 AI] API 잠시 바쁨({e.code}), 다시 시도")
+                time.sleep(20 * (i + 1))
+                continue
+            return None, f"{e.code}: {err}"
+        except Exception as e:
+            if i < 2:
+                time.sleep(10)
+                continue
+            return None, repr(e)
+    return None, "알 수 없는 오류"
+
+
+def ai_call(messages, tool_choice=None, tools=True):
+    payload = {"model": AI_MODEL, "max_tokens": 16000, "messages": messages,
+               "thinking": {"type": "disabled"}}  # 생각하는 데 글자 한도를 쓰지 않게
+    if tools:
+        payload["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": AI_SEARCHES,
+                             "user_location": {"type": "approximate", "city": "Seoul", "country": "KR",
+                                               "timezone": "Asia/Seoul"}}]
     if tool_choice:
         payload["tool_choice"] = tool_choice
-    body = json.dumps(payload).encode()
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, headers={
-        "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01"})
+    res, err = ai_post(payload)
+    # 모델이 받아주지 않는 옵션이 있으면 그 옵션만 빼고 한 번 더
+    for opt in ("thinking", "tool_choice"):
+        if res is None and err.startswith("400") and opt in err and opt in payload:
+            log(f"[팝업 AI] '{opt}' 옵션을 빼고 다시 요청")
+            payload.pop(opt)
+            res, err = ai_post(payload)
+    if res is None:
+        log(f"[팝업 AI] API 오류 {err}")
+    return res
+
+
+def text_of(res):
+    return "".join(b.get("text", "") for b in (res or {}).get("content", []) if b.get("type") == "text")
+
+
+def parse_list(text):
+    """AI 답변에서 팝업 목록(JSON 배열)을 최대한 너그럽게 꺼낸다."""
+    m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.S) or re.search(r"(\[\s*(?:\{.*\}\s*,?)?\s*\])", text, re.S)
+    if not m:
+        return None
+    raw = m.group(1)
+    for cand in (raw, re.sub(r",\s*([\]}])", r"\1", raw)):  # 끝에 붙은 쉼표 허용
+        try:
+            v = json.loads(cand)
+            return v if isinstance(v, list) else None
+        except ValueError:
+            pass
+    rows = []  # 그래도 안 되면 { … } 하나씩 따로 읽기
+    for obj in re.findall(r"\{[^{}]*\}", raw, re.S):
+        try:
+            rows.append(json.loads(re.sub(r",\s*}", "}", obj)))
+        except ValueError:
+            pass
+    return rows
+
+
+def kdate(s):
+    """'2026-12-05', '2026.12.5', '12월 5일' 같은 날짜를 YYYY-MM-DD로."""
+    s = str(s or "").strip()
+    m = re.search(r"(20\d\d)\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})", s)
+    if m:
+        y, mo, d = map(int, m.groups())
+    else:
+        m = re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", s)
+        if not m:
+            return ""
+        mo, d = map(int, m.groups())
+        y = TODAY.year + (1 if mo < TODAY.month - 6 else 0) - (1 if mo > TODAY.month + 6 else 0)
     try:
-        with urllib.request.urlopen(req, timeout=300) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        log(f"[팝업 AI] API 오류 {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
-    except Exception as e:
-        log(f"[팝업 AI] 요청 실패: {e!r}")
-    return None
+        return dt.date(y, mo, d).isoformat()
+    except ValueError:
+        return ""
+
+
+def search_digest(messages):
+    """검색 결과의 제목·주소만 글로 모은다 (마지막 수단용)."""
+    lines = []
+    for msg in messages:
+        if msg["role"] != "assistant" or not isinstance(msg["content"], list):
+            continue
+        for b in msg["content"]:
+            if b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
+                for r in b["content"]:
+                    if r.get("type") == "web_search_result":
+                        lines.append(f"- {r.get('title', '')} ({r.get('page_age') or '날짜 없음'}) {r.get('url', '')}")
+            elif b.get("type") == "text" and b.get("text", "").strip():
+                lines.append(b["text"].strip())
+    return "\n".join(lines)[:30000]
+
+
+FOLLOW_UP = ("더 검색하지 말고, 지금까지 검색한 결과만으로 위에서 말한 형식의 JSON 배열을 ```json 코드 블록 하나로만 써주세요. "
+             "확인된 팝업이 없으면 [] 를 써주세요.")
 
 
 def fetch_popups_ai():
@@ -293,53 +377,53 @@ def fetch_popups_ai():
     if TODAY.weekday() not in AI_WEEKDAYS and not FORCE_AI:
         log("[팝업 AI] 오늘은 검색하는 요일이 아니라 건너뜀 (월·목만 검색, 비용 절약)")
         return []
-    messages = [{"role": "user", "content": AI_PROMPT.format(today=TODAY.isoformat())}]
-    find = lambda t: re.search(r"```(?:json)?\s*(\[.*?\])\s*```", t, re.S) or re.search(r"(\[\s*\{.*\}\s*\])", t, re.S)
-    text, searches, res = "", 0, None
+    prompt = AI_PROMPT.format(today=TODAY.isoformat())
+    messages = [{"role": "user", "content": prompt}]
+    searches, res = 0, None
     for _ in range(4):  # 검색이 길어지면 pause_turn으로 끊겨서 이어서 요청
         res = ai_call(messages)
         if not res:
             return []
         searches += ((res.get("usage") or {}).get("server_tool_use") or {}).get("web_search_requests", 0)
-        text = "".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text")
-        messages = messages + [{"role": "assistant", "content": res["content"]}]
+        kept = [b for b in res.get("content", []) if b.get("type") not in ("thinking", "redacted_thinking")]
+        if kept:
+            messages = messages + [{"role": "assistant", "content": kept}]
         if res.get("stop_reason") != "pause_turn":
             break
     log(f"[팝업 AI] 웹 검색 {searches}회 (끝난 이유: {res.get('stop_reason')}, "
         f"블록: {', '.join(sorted({b.get('type', '?') for b in res.get('content', [])}))})")
-    m = find(text)
-    if not m:
-        # 검색만 하고 정리를 못 했으면, 더 검색하지 말고 지금까지 찾은 것으로 JSON만 써달라고 한 번 더 요청
-        log("[팝업 AI] 정리된 결과가 없어서 한 번 더 요청")
-        if res.get("stop_reason") == "max_tokens":
-            messages = messages[:-1]
-        messages.append({"role": "user", "content": "더 검색하지 말고, 지금까지 검색한 결과만으로 위에서 말한 형식의 JSON 배열을 ```json 코드 블록 하나로만 써주세요. 확인된 팝업이 없으면 [] 를 써주세요."})
-        res2 = ai_call(messages, tool_choice={"type": "none"})
-        text = "".join(b.get("text", "") for b in (res2 or {}).get("content", []) if b.get("type") == "text")
-        m = find(text)
-    if not m:
-        log("[팝업 AI] 결과에서 JSON을 찾지 못함: " + text[:300].replace("\n", " "))
+    rows = parse_list(text_of(res))
+    # 2단계: 검색만 하고 정리를 못 했으면, 검색 없이 지금까지 찾은 걸로 목록만 써달라고 요청
+    if rows is None and messages[-1]["role"] == "assistant":
+        log("[팝업 AI] 정리된 목록이 없어서 한 번 더 요청 (검색 없이)")
+        res2 = ai_call(messages + [{"role": "user", "content": FOLLOW_UP}], tool_choice={"type": "none"})
+        rows = parse_list(text_of(res2))
+    # 3단계: 그래도 안 되면 검색 결과 제목들만 글로 넘겨서 정리 (도구 없이, 아주 저렴)
+    if rows is None:
+        digest = search_digest(messages)
+        if digest:
+            log("[팝업 AI] 검색 결과 제목으로 정리 요청 (마지막 수단)")
+            res3 = ai_call([{"role": "user", "content": prompt + "\n\n아래는 이미 검색해 둔 결과예요. 새로 검색하지 말고 이것만 보고 답해 주세요.\n" + digest}], tools=False)
+            rows = parse_list(text_of(res3))
+    if rows is None:
+        log("[팝업 AI] 결과에서 목록을 찾지 못함: " + text_of(res)[:300].replace("\n", " "))
         return []
-    try:
-        rows = json.loads(m.group(1))
-    except ValueError as e:
-        log(f"[팝업 AI] JSON 해석 실패: {e}")
-        return []
+    names = {n for _, n in REGIONS}
     events = []
-    for r in rows if isinstance(rows, list) else []:
+    for r in rows:
         if not isinstance(r, dict):
             continue
-        name, start, end = clean(r.get("name"), 80), ymd(r.get("start")), ymd(r.get("end"))
+        name, start, end = clean(r.get("name"), 80), kdate(r.get("start")), kdate(r.get("end") or r.get("start"))
         if not name or not start or not end or end < start or end < TODAY.isoformat():
             continue
         entry = str(r.get("entry", ""))
-        entry = "예약" if "예약" in entry else ("현장 웨이팅" if "웨이팅" in entry else "")
+        entry = "예약" if ("예약" in entry or "예매" in entry) else ("현장 웨이팅" if "웨이팅" in entry or "현장" in entry else "")
         venue = clean(r.get("venue"), 60)
-        region = clean(r.get("region"), 4)
+        region = clean(r.get("region"), 10)
+        region = region if region in names else region_of(region, venue)
         events.append({
             "id": "a" + re.sub(r"\W", "", name)[:24] + start.replace("-", ""), "cat": "pop", "name": name,
-            "region": region if region in {n for _, n in REGIONS} else region_of(venue),
-            "venue": venue or "장소 정보 없음", "start": start, "end": end,
+            "region": region, "venue": venue or "장소 정보 없음", "start": start, "end": end,
             "price": clean(r.get("price"), 30), "entry": entry,
             "book": first_url(r.get("book")) if entry == "예약" else "", "link": first_url(r.get("link")),
             "src": "뉴스 자동 수집 (Claude 웹 검색)",
@@ -377,7 +461,8 @@ def main():
     # 같은 이름·시작일 중복 제거
     seen, uniq = set(), []
     for e in events:
-        k = (e["name"].replace(" ", ""), e["start"])
+        n = re.sub(r"\W", "", e["name"]).lower()
+        k = ("pop", n) if e["cat"] == "pop" else (n, e["start"])
         if e["name"] and k not in seen:
             seen.add(k)
             uniq.append(e)
