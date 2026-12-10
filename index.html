@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>전국 행사 달력</title>
-<meta name="claude:search" content="전국의 브랜드 팝업, 전시, 축제와 행사를 한 달력에 모아 보는 개인용 행사 캘린더입니다. 카테고리와 지역으로 걸러 보고, 날짜를 누르면 그날 열리는 행사 목록과 예약하기 버튼이 나오며, 직접 본 팝업을 추가할 수 있습니다. 색깔 칩으로 분류된 월간 달력과 목록 보기가 있는 이벤트 캘린더 앱입니다.">
+<meta name="claude:search" content="전국의 브랜드 팝업, 전시, 축제와 행사를 한 달력에 모아 보는 개인용 행사 캘린더입니다. 분류와 지역 필터로 걸러 보고, 날짜를 누르면 그날 열리는 행사 목록과 예약하기 버튼이 나오며, 직접 본 팝업을 추가할 수 있습니다. 색깔 칩으로 분류된 월간 달력과 목록 보기가 있는 이벤트 캘린더 앱입니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -52,9 +52,7 @@ h1{font-size:clamp(28px,4vw,40px);font-weight:800}
    </div>
    <button class="addbtn" id="openAdd" type="button">+ 팝업 직접 추가</button>
   </div>
-  <div class="bar" id="chips"></div>
   <div class="bar">
-   <select class="ctl" id="region" aria-label="지역"></select>
    <input class="ctl" id="q" type="search" placeholder="행사명, 장소 검색" aria-label="검색">
    <select class="ctl" id="view" aria-label="보기 방식"><option value="cal">달력 보기</option><option value="list">목록 보기</option></select>
   </div>
@@ -110,12 +108,21 @@ main{padding:20px 0 48px}
 .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .tag{font-size:12px;font-weight:500;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 80%,var(--ink));white-space:nowrap}
 .tag.warn{--c:#d9776f}.tag.new{--c:#7b97dc}.tag.mine{--c:#9a88d8}
+.fl{display:flex;gap:6px;margin-bottom:8px}
+.fl{flex-wrap:wrap}.fl.rg{margin-bottom:12px}
+.pill{flex:none;height:34px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.pill small{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.pill[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.pill[aria-pressed=true] small{color:inherit;opacity:.75}
+.morebtn{width:100%;height:44px;margin-top:8px;border-radius:12px;border:1.5px solid var(--line);background:var(--soft);font-weight:500}
 .empty{padding:28px 0;color:var(--mute);border-top:1px solid var(--line)}
 .list-month{font-size:20px;font-weight:800;margin:26px 0 4px}
 </style>
   <aside class="panel" aria-live="polite">
    <h3 id="ptitle"></h3>
    <div class="psub" id="psub"></div>
+   <div id="pfilt"></div>
    <div id="plist"></div>
   </aside>
  </div>
@@ -185,14 +192,24 @@ const store={get(k,f){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 let mine=store.get("evcal.mine",[]);
 const saved=store.get("evcal.filters",{});
 const todayS=ymd(new Date());
-const st={cats:saved.cats||Object.keys(CATS),region:saved.region||"all",q:"",view:saved.view||"cal",y:new Date().getFullYear(),m:new Date().getMonth(),sel:todayS};
+const st={cat:CATS[saved.cat]?saved.cat:"all",region:saved.region||"all",limit:20,q:"",view:saved.view||"cal",y:new Date().getFullYear(),m:new Date().getMonth(),sel:todayS};
 const all=()=>DATA.concat(mine);
-const save=()=>store.set("evcal.filters",{cats:st.cats,region:st.region,view:st.view});
+const save=()=>store.set("evcal.filters",{cat:st.cat,region:st.region,view:st.view});
 
-function visible(){
- const q=st.q.trim().toLowerCase();
- return all().filter(e=>st.cats.includes(e.cat)&&(st.region==="all"||e.region===st.region)&&(!q||(e.name+" "+e.venue).toLowerCase().includes(q)));
+const byQ=()=>{const q=st.q.trim().toLowerCase();return all().filter(e=>!q||(e.name+" "+e.venue).toLowerCase().includes(q))};
+const okCat=e=>st.cat==="all"||e.cat===st.cat;
+const okReg=e=>st.region==="all"||e.region===st.region;
+const visible=()=>byQ().filter(e=>okCat(e)&&okReg(e));
+function filterBar(base){
+ const inReg=base.filter(okReg),inCat=base.filter(okCat);
+ const cats=[["all","전체",inReg.length,""]].concat(Object.entries(CATS).map(([k,c])=>[k,c.n,inReg.filter(e=>e.cat===k).length,c.c]));
+ const rc={};inCat.forEach(e=>rc[e.region]=(rc[e.region]||0)+1);
+ if(st.region!=="all"&&!rc[st.region])rc[st.region]=0;
+ const regs=[["all","전국",inCat.length]].concat(Object.entries(rc).sort((a,b)=>b[1]-a[1]).map(([r,n])=>[r,r,n]));
+ return '<div class="fl" role="group" aria-label="분류">'+cats.map(([k,n,c,col])=>'<button type="button" class="pill" data-fcat="'+k+'" aria-pressed="'+(st.cat===k)+'"'+(col?' style="--c:'+col+'"><i></i>':'>')+esc(n)+' <small>'+c+'</small></button>').join("")+'</div>'
+  +'<div class="fl rg" role="group" aria-label="지역">'+regs.map(([k,n,c])=>'<button type="button" class="pill" data-freg="'+esc(k)+'" aria-pressed="'+(st.region===k)+'">'+esc(n)+' <small>'+c+'</small></button>').join("")+'</div>';
 }
+const moreBtn=n=>n>st.limit?'<button type="button" class="morebtn" data-more>'+(n-st.limit)+'개 더 보기</button>':"";
 const onDay=(e,s)=>e.start<=s&&s<=e.end;
 
 const safeUrl=u=>/^https?:\/\//.test(u||"")?u:"";
@@ -212,9 +229,6 @@ function evRow(e,ref){
  return '<div class="ev" role="button" tabindex="0" data-id="'+esc(e.id)+'" style="--c:'+c.c+'"><span class="st"></span><span><h4>'+esc(e.name)+'</h4><div class="meta">'+esc(c.n)+' · '+esc(e.region)+' '+esc(e.venue)+'</div><div class="meta">'+md(e.start)+' – '+md(e.end)+(e.price?' · '+esc(e.price):'')+esc(entryTxt(e))+(bookBtn(e)?' · '+bookBtn(e):'')+'</div><span class="tags">'+tagsFor(e,ref)+'</span></span></div>';
 }
 
-function renderChips(){
- $("#chips").innerHTML=Object.entries(CATS).map(([k,c])=>'<button class="chip" type="button" data-cat="'+k+'" aria-pressed="'+st.cats.includes(k)+'" style="--c:'+c.c+'"><i></i>'+c.n+'</button>').join("");
-}
 
 function renderCal(){
  const ev=visible();
@@ -239,27 +253,29 @@ function renderCal(){
 
 function renderPanel(ev){
  const s=st.sel,d=pd(s);
+ const base=byQ().filter(e=>onDay(e,s));
+ $("#pfilt").innerHTML=LOAD==="ok"?filterBar(base):"";
  const list=ev.filter(e=>onDay(e,s)).sort((a,b)=>Object.keys(CATS).indexOf(a.cat)-Object.keys(CATS).indexOf(b.cat)||a.end.localeCompare(b.end));
  $("#ptitle").textContent=(d.getMonth()+1)+"월 "+d.getDate()+"일 ("+DOW[d.getDay()]+")"+(s===todayS?" 오늘":"");
  const cnt=Object.keys(CATS).map(k=>{const n=list.filter(e=>e.cat===k).length;return n?CATS[k].n+" "+n:""}).filter(Boolean).join(" · ");
- $("#psub").textContent=list.length?"열리는 행사 "+list.length+"개 · "+cnt:"";
- $("#plist").innerHTML=list.length?list.map(e=>evRow(e,s)).join(""):'<div class="empty">'+(LOAD==="loading"?"행사를 불러오는 중이에요.":LOAD==="error"?"행사 데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.":"이 날 열리는 행사가 없어요. 필터를 바꿔 보세요.")+'</div>';
+ $("#psub").textContent=base.length?"열리는 행사 "+base.length+"개"+(list.length!==base.length?" 중 "+list.length+"개 표시":""):"";
+ $("#plist").innerHTML=list.length?list.slice(0,st.limit).map(e=>evRow(e,s)).join("")+moreBtn(list.length):'<div class="empty">'+(LOAD==="loading"?"행사를 불러오는 중이에요.":LOAD==="error"?"행사 데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.":"이 날 열리는 행사가 없어요. 필터를 바꿔 보세요.")+'</div>';
 }
 
 function renderList(){
+ const base=byQ().filter(e=>e.end>=todayS);
  const ev=visible().filter(e=>e.end>=todayS).sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
  const ongoing=ev.filter(e=>e.start<=todayS);
  const up=ev.filter(e=>e.start>todayS);
- let h='<h3 class="list-month">지금 열리는 중 · '+ongoing.length+'</h3>'+(ongoing.length?ongoing.sort((a,b)=>a.end.localeCompare(b.end)).map(e=>evRow(e,todayS)).join(""):'<div class="empty">조건에 맞는 행사가 없어요.</div>');
+ let h=filterBar(base)+'<h3 class="list-month">지금 열리는 중 · '+ongoing.length+'</h3>'+(ongoing.length?ongoing.sort((a,b)=>a.end.localeCompare(b.end)).slice(0,st.limit).map(e=>evRow(e,todayS)).join("")+moreBtn(ongoing.length):'<div class="empty">조건에 맞는 행사가 없어요.</div>');
  let cur="";
- up.forEach(e=>{const d=pd(e.start),k=d.getFullYear()+"년 "+(d.getMonth()+1)+"월 오픈 예정";if(k!==cur){cur=k;h+='<h3 class="list-month">'+k+'</h3>'}h+=evRow(e,todayS)});
+ up.slice(0,Math.max(st.limit,60)).forEach(e=>{const d=pd(e.start),k=d.getFullYear()+"년 "+(d.getMonth()+1)+"월 오픈 예정";if(k!==cur){cur=k;h+='<h3 class="list-month">'+k+'</h3>'}h+=evRow(e,todayS)});
  $("#listWrap").innerHTML=h;
 }
 
 function render(){
  $("#calWrap").hidden=st.view!=="cal";$("#listWrap").hidden=st.view!=="list";
  $("#view").value=st.view;
- renderChips();
  st.view==="cal"?renderCal():renderList();
 }
 
@@ -277,21 +293,20 @@ function openDetail(id){
  $("#detail").showModal();
 }
 
-$("#region").innerHTML='<option value="all">전국</option>'+REGIONS.map(r=>'<option>'+r+'</option>').join("");
-$("#region").value=st.region;
 $("#fRegion").innerHTML=REGIONS.map(r=>'<option>'+r+'</option>').join("");
 $("#fCat").innerHTML=Object.entries(CATS).map(([k,c])=>'<option value="'+k+'">'+c.n+'</option>').join("");
 
-$("#chips").addEventListener("click",ev=>{const b=ev.target.closest("[data-cat]");if(!b)return;const k=b.dataset.cat;st.cats=st.cats.includes(k)?st.cats.filter(x=>x!==k):st.cats.concat(k);if(!st.cats.length)st.cats=[k];save();render()});
-$("#region").addEventListener("change",e=>{st.region=e.target.value;save();render()});
-$("#q").addEventListener("input",e=>{st.q=e.target.value;render()});
+$("#q").addEventListener("input",e=>{st.q=e.target.value;st.limit=20;render()});
 $("#view").addEventListener("change",e=>{st.view=e.target.value;save();render()});
 $("#prev").addEventListener("click",()=>{st.m--;if(st.m<0){st.m=11;st.y--}render()});
 $("#next").addEventListener("click",()=>{st.m++;if(st.m>11){st.m=0;st.y++}render()});
 $("#goToday").addEventListener("click",()=>{const n=new Date();st.y=n.getFullYear();st.m=n.getMonth();st.sel=todayS;render()});
-$("#days").addEventListener("click",e=>{const b=e.target.closest("[data-day]");if(!b)return;st.sel=b.dataset.day;const d=pd(st.sel);if(d.getMonth()!==st.m){st.y=d.getFullYear();st.m=d.getMonth()}render();if(innerWidth<=860)$("#ptitle").scrollIntoView({behavior:"smooth",block:"start"})});
+$("#days").addEventListener("click",e=>{const b=e.target.closest("[data-day]");if(!b)return;st.sel=b.dataset.day;st.limit=20;const d=pd(st.sel);if(d.getMonth()!==st.m){st.y=d.getFullYear();st.m=d.getMonth()}render();if(innerWidth<=860)$("#ptitle").scrollIntoView({behavior:"smooth",block:"start"})});
 document.addEventListener("click",e=>{
  if(e.target.closest(".book"))return;
+ const fc=e.target.closest("[data-fcat]");if(fc){st.cat=fc.dataset.fcat;st.limit=20;save();render();return}
+ const fr=e.target.closest("[data-freg]");if(fr){st.region=fr.dataset.freg;st.limit=20;save();render();return}
+ if(e.target.closest("[data-more]")){st.limit+=30;render();return}
  const r=e.target.closest(".ev");if(r){openDetail(r.dataset.id);return}
  const c=e.target.closest("[data-close]");if(c){c.closest("dialog").close();return}
  const d=e.target.closest("[data-del]");if(d){mine=mine.filter(x=>x.id!==d.dataset.del);store.set("evcal.mine",mine);$("#detail").close();render()}
@@ -305,7 +320,7 @@ $("#addForm").addEventListener("submit",e=>{
  if(v.end<v.start){$("#fErr").textContent="종료일이 시작일보다 빨라요.";return}
  const item={id:"m"+Date.now(),mine:true,cat:$("#fCat").value,region:$("#fRegion").value,price:"",entry:$("#fEntry").value,book:$("#fBook").value.trim(),link:$("#fLink").value.trim(),memo:$("#fMemo").value.trim(),...v};
  mine.push(item);store.set("evcal.mine",mine);
- if(!st.cats.includes(item.cat))st.cats.push(item.cat);
+ if(!okCat(item))st.cat="all";if(!okReg(item))st.region="all";
  st.sel=item.start;const d=pd(item.start);st.y=d.getFullYear();st.m=d.getMonth();
  $("#addDlg").close();render();
 });
