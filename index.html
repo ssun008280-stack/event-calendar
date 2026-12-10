@@ -109,7 +109,7 @@ main{padding:20px 0 48px}
 .tag{font-size:12px;font-weight:500;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 80%,var(--ink));white-space:nowrap}
 .tag.warn{--c:#d9776f}.tag.new{--c:#7b97dc}.tag.mine{--c:#9a88d8}
 .fl{display:flex;gap:6px;margin-bottom:8px}
-.fl{flex-wrap:wrap}.fl.rg{margin-bottom:12px}
+.fl{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:24px}.fl::-webkit-scrollbar{display:none}.fl.rg{margin-bottom:12px}
 .pill{flex:none;height:34px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--c)}
 .pill small{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
@@ -251,10 +251,11 @@ function renderCal(){
  renderPanel(ev);
 }
 
+function keepPill(root){root.querySelectorAll(".fl").forEach(f=>{const p=f.querySelector("[aria-pressed=true]");if(p&&(p.offsetLeft+p.offsetWidth>f.clientWidth-24))f.scrollLeft=p.offsetLeft-40})}
 function renderPanel(ev){
  const s=st.sel,d=pd(s);
  const base=byQ().filter(e=>onDay(e,s));
- $("#pfilt").innerHTML=LOAD==="ok"?filterBar(base):"";
+ $("#pfilt").innerHTML=LOAD==="ok"?filterBar(base):"";keepPill($("#pfilt"));
  const list=ev.filter(e=>onDay(e,s)).sort((a,b)=>Object.keys(CATS).indexOf(a.cat)-Object.keys(CATS).indexOf(b.cat)||a.end.localeCompare(b.end));
  $("#ptitle").textContent=(d.getMonth()+1)+"월 "+d.getDate()+"일 ("+DOW[d.getDay()]+")"+(s===todayS?" 오늘":"");
  const cnt=Object.keys(CATS).map(k=>{const n=list.filter(e=>e.cat===k).length;return n?CATS[k].n+" "+n:""}).filter(Boolean).join(" · ");
@@ -270,7 +271,7 @@ function renderList(){
  let h=filterBar(base)+'<h3 class="list-month">지금 열리는 중 · '+ongoing.length+'</h3>'+(ongoing.length?ongoing.sort((a,b)=>a.end.localeCompare(b.end)).slice(0,st.limit).map(e=>evRow(e,todayS)).join("")+moreBtn(ongoing.length):'<div class="empty">조건에 맞는 행사가 없어요.</div>');
  let cur="";
  up.slice(0,Math.max(st.limit,60)).forEach(e=>{const d=pd(e.start),k=d.getFullYear()+"년 "+(d.getMonth()+1)+"월 오픈 예정";if(k!==cur){cur=k;h+='<h3 class="list-month">'+k+'</h3>'}h+=evRow(e,todayS)});
- $("#listWrap").innerHTML=h;
+ $("#listWrap").innerHTML=h;keepPill($("#listWrap"));
 }
 
 function render(){
