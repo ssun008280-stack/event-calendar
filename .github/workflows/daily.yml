@@ -20,6 +20,8 @@ jobs:
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           POPUP_SHEET_CSV: ${{ secrets.POPUP_SHEET_CSV }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORCE_AI: ${{ github.event_name == 'workflow_dispatch' }}
         run: python scripts/fetch.py
       - name: 바뀐 내용 저장
         run: |
