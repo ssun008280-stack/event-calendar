@@ -109,6 +109,10 @@ main{padding:20px 0 48px}
 .tag{font-size:12px;font-weight:500;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 80%,var(--ink));white-space:nowrap}
 .tag.warn{--c:#d9776f}.tag.new{--c:#7b97dc}.tag.mine{--c:#9a88d8}
 .fl{display:flex;gap:6px;margin-bottom:8px}
+.fsel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:12px}
+.fsel label{display:flex;flex-direction:column;gap:3px}
+.fsel span{font-size:12px;color:var(--mute)}
+.fsel select{height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px;width:100%}
 .fl{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:24px}.fl::-webkit-scrollbar{display:none}.fl.rg{margin-bottom:12px}
 .pill{flex:none;height:34px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--c)}
@@ -206,8 +210,9 @@ function filterBar(base){
  const rc={};inCat.forEach(e=>rc[e.region]=(rc[e.region]||0)+1);
  if(st.region!=="all"&&!rc[st.region])rc[st.region]=0;
  const regs=[["all","전국",inCat.length]].concat(Object.entries(rc).sort((a,b)=>b[1]-a[1]).map(([r,n])=>[r,r,n]));
- return '<div class="fl" role="group" aria-label="분류">'+cats.map(([k,n,c,col])=>'<button type="button" class="pill" data-fcat="'+k+'" aria-pressed="'+(st.cat===k)+'"'+(col?' style="--c:'+col+'"><i></i>':'>')+esc(n)+' <small>'+c+'</small></button>').join("")+'</div>'
-  +'<div class="fl rg" role="group" aria-label="지역">'+regs.map(([k,n,c])=>'<button type="button" class="pill" data-freg="'+esc(k)+'" aria-pressed="'+(st.region===k)+'">'+esc(n)+' <small>'+c+'</small></button>').join("")+'</div>';
+ const opt=(k,n,c,cur)=>'<option value="'+esc(k)+'"'+(cur===k?' selected':'')+'>'+esc(n)+' ('+c+')</option>';
+ return '<div class="fsel"><label><span>분류</span><select data-fcat aria-label="분류">'+cats.map(([k,n,c])=>opt(k,n,c,st.cat)).join("")+'</select></label>'
+  +'<label><span>지역</span><select data-freg aria-label="지역">'+regs.map(([k,n,c])=>opt(k,n,c,st.region)).join("")+'</select></label></div>';
 }
 const moreBtn=n=>n>st.limit?'<button type="button" class="morebtn" data-more>'+(n-st.limit)+'개 더 보기</button>':"";
 const onDay=(e,s)=>e.start<=s&&s<=e.end;
@@ -305,12 +310,15 @@ $("#goToday").addEventListener("click",()=>{const n=new Date();st.y=n.getFullYea
 $("#days").addEventListener("click",e=>{const b=e.target.closest("[data-day]");if(!b)return;st.sel=b.dataset.day;st.limit=20;const d=pd(st.sel);if(d.getMonth()!==st.m){st.y=d.getFullYear();st.m=d.getMonth()}render();if(innerWidth<=860)$("#ptitle").scrollIntoView({behavior:"smooth",block:"start"})});
 document.addEventListener("click",e=>{
  if(e.target.closest(".book"))return;
- const fc=e.target.closest("[data-fcat]");if(fc){st.cat=fc.dataset.fcat;st.limit=20;save();render();return}
- const fr=e.target.closest("[data-freg]");if(fr){st.region=fr.dataset.freg;st.limit=20;save();render();return}
  if(e.target.closest("[data-more]")){st.limit+=30;render();return}
  const r=e.target.closest(".ev");if(r){openDetail(r.dataset.id);return}
  const c=e.target.closest("[data-close]");if(c){c.closest("dialog").close();return}
  const d=e.target.closest("[data-del]");if(d){mine=mine.filter(x=>x.id!==d.dataset.del);store.set("evcal.mine",mine);$("#detail").close();render()}
+});
+document.addEventListener("change",e=>{
+ const t=e.target;
+ if(t.matches&&t.matches("select[data-fcat]")){st.cat=t.value;st.limit=20;save();render()}
+ else if(t.matches&&t.matches("select[data-freg]")){st.region=t.value;st.limit=20;save();render()}
 });
 document.querySelectorAll("dialog").forEach(dl=>dl.addEventListener("click",e=>{if(e.target===dl)dl.close()}));
 $("#openAdd").addEventListener("click",()=>{$("#addForm").reset();$("#fErr").textContent="";$("#fStart").value=st.sel;$("#fEnd").value=st.sel;$("#addDlg").showModal();$("#fName").focus()});
