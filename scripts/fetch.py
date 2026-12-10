@@ -264,13 +264,16 @@ AI_PROMPT = """오늘은 {today}이에요. 한국에서 지금 열려 있거나 
 "entry":"예약|현장 웨이팅|자유","book":"예약 링크 또는 빈 문자열","link":"출처 기사나 공식 페이지 주소","price":"무료 또는 요금"}}]"""
 
 
-def ai_call(messages):
-    body = json.dumps({
+def ai_call(messages, tool_choice=None):
+    payload = {
         "model": AI_MODEL, "max_tokens": 8000, "messages": messages,
         "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": AI_SEARCHES,
                    "user_location": {"type": "approximate", "city": "Seoul", "country": "KR",
                                      "timezone": "Asia/Seoul"}}],
-    }).encode()
+    }
+    if tool_choice:
+        payload["tool_choice"] = tool_choice
+    body = json.dumps(payload).encode()
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, headers={
         "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01"})
     try:
@@ -291,20 +294,31 @@ def fetch_popups_ai():
         log("[팝업 AI] 오늘은 검색하는 요일이 아니라 건너뜀 (월·목만 검색, 비용 절약)")
         return []
     messages = [{"role": "user", "content": AI_PROMPT.format(today=TODAY.isoformat())}]
-    text, searches = "", 0
+    find = lambda t: re.search(r"```(?:json)?\s*(\[.*?\])\s*```", t, re.S) or re.search(r"(\[\s*\{.*\}\s*\])", t, re.S)
+    text, searches, res = "", 0, None
     for _ in range(4):  # 검색이 길어지면 pause_turn으로 끊겨서 이어서 요청
         res = ai_call(messages)
         if not res:
             return []
         searches += ((res.get("usage") or {}).get("server_tool_use") or {}).get("web_search_requests", 0)
         text = "".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text")
+        messages = messages + [{"role": "assistant", "content": res["content"]}]
         if res.get("stop_reason") != "pause_turn":
             break
-        messages = messages[:1] + [{"role": "assistant", "content": res["content"]}]
-    log(f"[팝업 AI] 웹 검색 {searches}회")
-    m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.S) or re.search(r"(\[\s*\{.*\}\s*\])", text, re.S)
+    log(f"[팝업 AI] 웹 검색 {searches}회 (끝난 이유: {res.get('stop_reason')}, "
+        f"블록: {', '.join(sorted({b.get('type', '?') for b in res.get('content', [])}))})")
+    m = find(text)
     if not m:
-        log("[팝업 AI] 결과에서 JSON을 찾지 못함: " + text[:200].replace("\n", " "))
+        # 검색만 하고 정리를 못 했으면, 더 검색하지 말고 지금까지 찾은 것으로 JSON만 써달라고 한 번 더 요청
+        log("[팝업 AI] 정리된 결과가 없어서 한 번 더 요청")
+        if res.get("stop_reason") == "max_tokens":
+            messages = messages[:-1]
+        messages.append({"role": "user", "content": "더 검색하지 말고, 지금까지 검색한 결과만으로 위에서 말한 형식의 JSON 배열을 ```json 코드 블록 하나로만 써주세요. 확인된 팝업이 없으면 [] 를 써주세요."})
+        res2 = ai_call(messages, tool_choice={"type": "none"})
+        text = "".join(b.get("text", "") for b in (res2 or {}).get("content", []) if b.get("type") == "text")
+        m = find(text)
+    if not m:
+        log("[팝업 AI] 결과에서 JSON을 찾지 못함: " + text[:300].replace("\n", " "))
         return []
     try:
         rows = json.loads(m.group(1))
